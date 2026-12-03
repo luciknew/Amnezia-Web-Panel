@@ -411,9 +411,11 @@
     "webproxy_update_btn": "Update",
     "webproxy_updating": "Updating…",
     "webproxy_update_confirm": "Update WEB proxy on this server? The relay restarts and every client of this server reconnects. The build can take a few minutes.",
+    "webproxy_update_title": "WEB proxy update",
+    "webproxy_update_failed": "Update failed",
     "webproxy_updated": "WEB proxy updated",
     "webproxy_updated_not_ready": "WEB proxy updated, but the relay has not reported ready yet — check its logs",
     "webproxy_updates_title": "WEB proxy updates",
     "webproxy_updates_interval": "Check every, hours",
-    "webproxy_updates_interval_hint": "The panel compares relay (tproxy-server), Telemt and Caddy versions on servers with WEB proxy and highlights outdated ones. 1 to 168 hours; a new interval applies after the current cycle."
+    "webproxy_updates_interval_hint": "The panel compares relay (tproxy-server), Telemt and Caddy versions on servers with WEB proxy and highlights outdated ones. 1 to 168 hours; a new interval applies right away. The first check runs a couple of minutes after the panel starts."
 }

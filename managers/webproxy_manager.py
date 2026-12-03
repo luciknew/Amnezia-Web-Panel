@@ -256,7 +256,7 @@ class WebProxyManager:
 
     STACK_FILES = ('Dockerfile', 'docker-compose.yml', 'Caddyfile')
 
-    def update_stack(self):
+    def update_stack(self, progress=None):
         """Bring the stack to what this panel ships: pinned relay + fresh images.
 
         Only the stack files are replaced; config.json, .env, clients,
@@ -267,44 +267,54 @@ class WebProxyManager:
         if not lock.acquire(blocking=False):
             raise ValueError("WEB proxy update is already running on this server")
         try:
-            return self._update_stack_locked()
+            return self._update_stack_locked(progress)
         finally:
             lock.release()
 
-    def _update_stack_locked(self):
+    def _update_stack_locked(self, progress=None):
+        log = []
+
+        def step(msg):
+            log.append(msg)
+            if progress:
+                progress(msg)
+
         if not self.check_protocol_installed():
             raise ValueError("WEB proxy is not installed on this server")
+        step("Saving current stack files...")
         previous = {name: self._read_remote(f"{self.REMOTE_DIR}/{name}") for name in self.STACK_FILES}
-        log = ["Uploading stack files..."]
+        step("Uploading new Dockerfile, docker-compose.yml, Caddyfile...")
         try:
             for name in self.STACK_FILES:
                 with open(os.path.join(self.LOCAL_ASSETS, name), encoding='utf-8') as fh:
                     self._upload_public_file(fh.read(), f"{self.REMOTE_DIR}/{name}")
 
-            log.append("Pulling backend and Caddy images...")
+            step("Pulling Telemt and Caddy images...")
             out, err, code = compose_exec(self.ssh, self.REMOTE_DIR, "pull webproxy-mtp webproxy-caddy", timeout=600)
             if code != 0:
                 raise RuntimeError(f"docker compose pull failed: {(err or out)[-2000:]}")
 
-            log.append("Building relay...")
+            step("Building relay (tproxy-server); this takes a few minutes...")
             out, err, code = compose_exec(self.ssh, self.REMOTE_DIR, "build webproxy-relay", timeout=1200)
             if code != 0:
                 raise RuntimeError(f"docker compose build failed: {(err or out)[-2000:]}")
 
             # Same guard as install: a config the new relay rejects must not
             # replace the running one.
-            log.append("Validating relay configuration...")
+            step("Checking current config with the new relay...")
             out, err, code = compose_exec(
                 self.ssh, self.REMOTE_DIR,
                 "run --rm --no-deps webproxy-relay -config /etc/tproxy/config.json -check", timeout=120)
             if code != 0:
                 raise RuntimeError(f"Relay rejected the configuration: {(err or out)[-2000:]}")
 
-            log.append("Restarting containers...")
+            step("Restarting containers (clients will reconnect)...")
             out, err, code = compose_up(self.ssh, self.REMOTE_DIR, timeout=1200, build=False)
             if code != 0:
                 raise RuntimeError(f"docker compose up failed: {(err or out)[-2000:]}")
-        except Exception:
+        except Exception as e:
+            step(f"Failed: {e}")
+            step("Restoring previous stack files; running containers were not changed")
             for name, content in previous.items():
                 if content:
                     try:
@@ -313,8 +323,9 @@ class WebProxyManager:
                         logger.warning("Restoring %s on %s failed: %s", name, self.ssh.host, e)
             raise
 
+        step("Waiting for relay to report ready...")
         ready = self._relay_ready()
-        log.append("Relay is ready" if ready else "Relay did not report ready yet; check its logs")
+        step("Relay is ready" if ready else "Relay did not report ready yet; check its logs")
         return {'status': 'success', 'ready': ready, 'log': log, 'versions': self.read_versions()}
 
     # ------------------------------------------------------------------

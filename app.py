@@ -2448,20 +2448,21 @@ def api_webproxy_versions(request: Request, server_id: int, refresh: bool = Fals
         return JSONResponse({'error': str(e)}, status_code=500)
 
 
-@app.post('/api/servers/{server_id}/webproxy/update', tags=["Protocols"])
-def api_webproxy_update(request: Request, server_id: int):
-    """Rebuild the relay at the panel's pin and pull fresh backend/Caddy images."""
-    if not _check_admin(request):
-        return JSONResponse({'error': 'Forbidden'}, status_code=403)
-    data = load_data()
-    if server_id >= len(data['servers']):
-        return JSONResponse({'error': 'Server not found'}, status_code=404)
-    server = data['servers'][server_id]
-    if not _has_webproxy(server):
-        return JSONResponse({'error': 'WEB proxy is not installed'}, status_code=404)
+# Running/finished WEB proxy updates, by server uid. The update takes minutes,
+# so it runs in a thread and the UI polls its log.
+_webproxy_jobs = {}
+_webproxy_jobs_lock = threading.Lock()
+
+
+def _webproxy_update_job(server, job):
+    from managers.webproxy_manager import WebProxyManager
+
+    def progress(msg):
+        job['log'].append({'t': time.time(), 'msg': msg})
+
     try:
-        from managers.webproxy_manager import WebProxyManager
-        result = WebProxyManager(get_ssh(server)).update_stack()
+        progress(f"Connecting to {server.get('host')}...")
+        result = WebProxyManager(get_ssh(server)).update_stack(progress=progress)
         versions = result.get('versions')
 
         def mutate(srv):
@@ -2470,13 +2471,57 @@ def api_webproxy_update(request: Request, server_id: int):
                 wp['versions'] = versions
 
         update_server_record(server, mutate)
-        result['summary'] = webproxy_updates.summarize(versions, webproxy_updates.cached_upstream())
-        return result
-    except ValueError as e:
-        return JSONResponse({'error': str(e)}, status_code=400)
+        job['summary'] = webproxy_updates.summarize(versions, webproxy_updates.cached_upstream())
+        job['ready'] = result.get('ready')
+        job['state'] = 'done'
     except Exception as e:
         logger.exception("WEB proxy update failed")
-        return JSONResponse({'error': str(e)}, status_code=500)
+        job['error'] = str(e)
+        job['state'] = 'error'
+    job['finished_at'] = time.time()
+
+
+def _webproxy_server(request, server_id):
+    """(server, None) or (None, error response)."""
+    if not _check_admin(request):
+        return None, JSONResponse({'error': 'Forbidden'}, status_code=403)
+    data = load_data()
+    if server_id >= len(data['servers']):
+        return None, JSONResponse({'error': 'Server not found'}, status_code=404)
+    server = data['servers'][server_id]
+    if not _has_webproxy(server):
+        return None, JSONResponse({'error': 'WEB proxy is not installed'}, status_code=404)
+    return server, None
+
+
+@app.post('/api/servers/{server_id}/webproxy/update', tags=["Protocols"])
+def api_webproxy_update(request: Request, server_id: int):
+    """Start rebuilding the relay at the panel's pin and pulling fresh images."""
+    server, err = _webproxy_server(request, server_id)
+    if err:
+        return err
+    with _webproxy_jobs_lock:
+        job = _webproxy_jobs.get(server.get('uid'))
+        if job and job['state'] == 'running':
+            return JSONResponse({'error': 'Update is already running'}, status_code=409)
+        job = {'state': 'running', 'log': [], 'started_at': time.time()}
+        _webproxy_jobs[server.get('uid')] = job
+    threading.Thread(target=_webproxy_update_job, args=(server, job), daemon=True,
+                     name=f"webproxy-update-{server.get('host')}").start()
+    return {'state': 'running'}
+
+
+@app.get('/api/servers/{server_id}/webproxy/update', tags=["Protocols"])
+def api_webproxy_update_status(request: Request, server_id: int, since: int = 0):
+    """Update progress: state running|done|error|idle and log lines from `since`."""
+    server, err = _webproxy_server(request, server_id)
+    if err:
+        return err
+    job = _webproxy_jobs.get(server.get('uid'))
+    if not job:
+        return {'state': 'idle', 'log': []}
+    log = job['log'][max(0, since):]
+    return {**{k: v for k, v in job.items() if k != 'log'}, 'log': log, 'next': since + len(log)}
 
 
 class WebproxyUpdateSettings(BaseModel):

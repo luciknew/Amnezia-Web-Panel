@@ -102,6 +102,18 @@ class UpdateStackTests(unittest.TestCase):
             WebProxyManager(ssh).update_stack()
         self.assertEqual(ssh.files, before)
 
+    def test_successful_update_reports_progress(self):
+        from managers.webproxy_manager import WebProxyManager
+        ssh = FakeSSH()
+        ssh.run_sudo_command = lambda cmd, timeout=None: (
+            ('amnezia-webproxy\n', '', 0) if cmd.startswith('docker ps -a') else ('', '', 0))
+        lines = []
+        res = WebProxyManager(ssh).update_stack(progress=lines.append)
+        self.assertTrue(res['ready'])
+        self.assertEqual(lines, res['log'])
+        self.assertTrue(any('Building relay' in l for l in lines))
+        self.assertEqual(lines[-1], 'Relay is ready')
+
     def test_second_update_is_refused_while_running(self):
         from managers import webproxy_manager as m
         lock = m._stack_lock('fake')

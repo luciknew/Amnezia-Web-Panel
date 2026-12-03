@@ -379,9 +379,11 @@
     "webproxy_update_btn": "به‌روزرسانی",
     "webproxy_updating": "در حال به‌روزرسانی…",
     "webproxy_update_confirm": "WEB proxy روی این سرور به‌روز شود؟ رله راه‌اندازی مجدد می‌شود و همهٔ کلاینت‌ها دوباره وصل می‌شوند. ساخت ممکن است چند دقیقه طول بکشد.",
+    "webproxy_update_title": "به‌روزرسانی WEB proxy",
+    "webproxy_update_failed": "به‌روزرسانی ناموفق بود",
     "webproxy_updated": "WEB proxy به‌روز شد",
     "webproxy_updated_not_ready": "WEB proxy به‌روز شد اما رله هنوز آماده نیست — لاگ‌ها را بررسی کنید",
     "webproxy_updates_title": "به‌روزرسانی‌های WEB proxy",
     "webproxy_updates_interval": "بررسی هر چند ساعت",
-    "webproxy_updates_interval_hint": "پنل نسخه‌های relay (tproxy-server)، Telemt و Caddy را روی سرورهای دارای WEB proxy مقایسه و موارد قدیمی را مشخص می‌کند. ۱ تا ۱۶۸ ساعت؛ بازهٔ جدید پس از چرخهٔ فعلی اعمال می‌شود."
+    "webproxy_updates_interval_hint": "پنل نسخه‌های relay (tproxy-server)، Telemt و Caddy را روی سرورهای دارای WEB proxy مقایسه و موارد قدیمی را مشخص می‌کند. ۱ تا ۱۶۸ ساعت؛ بازهٔ جدید فوراً اعمال می‌شود. نخستین بررسی چند دقیقه پس از راه‌اندازی پنل انجام می‌شود."
 }

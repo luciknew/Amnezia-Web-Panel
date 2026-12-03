@@ -673,6 +673,23 @@
     </div>
 </div>
 
+<!-- ===== WEB proxy Update Modal ===== -->
+<div class="modal-backdrop" id="webproxyUpdateModal">
+    <div class="modal" style="max-width:600px;">
+        <div class="modal-header">
+            <h2 class="modal-title">🌐 {{ _('webproxy_update_title') }}</h2>
+            <button class="modal-close" onclick="closeWebproxyUpdateModal()">×</button>
+        </div>
+        <div class="progress-bar">
+            <div class="progress-fill" id="wpUpdateFill" style="width: 0%"></div>
+        </div>
+        <div class="log-output" id="wpUpdateLog"></div>
+        <div class="mt-md" id="wpUpdateDone" style="display:none;">
+            <button class="btn btn-primary" onclick="closeWebproxyUpdateModal()" style="width:100%">{{ _('done') }}</button>
+        </div>
+    </div>
+</div>
+
 <!-- ===== Host Tuning Modal ===== -->
 <div class="modal-backdrop" id="hostTuningModal">
     <div class="modal" style="max-width:520px;">
@@ -1329,19 +1346,91 @@
         } catch (err) { /* background check, stay quiet */ }
     }
 
+    // Update runs on the server for minutes: start it, then poll its log.
+    let _wpUpdatePoll = null, _wpUpdateNext = 0;
+
+    function wpUpdateLine(cls, text, t) {
+        const time = t ? new Date(t * 1000).toLocaleTimeString() + ' ' : '';
+        const el = document.getElementById('wpUpdateLog');
+        el.innerHTML += `<div class="log-line ${cls}">${escapeHtml(time + text)}</div>`;
+        el.scrollTop = el.scrollHeight;
+    }
+
+    function openWebproxyUpdateModal() {
+        _wpUpdateNext = 0;
+        document.getElementById('wpUpdateLog').innerHTML = '';
+        const fill = document.getElementById('wpUpdateFill');
+        fill.style.width = '5%';
+        fill.style.background = '';
+        document.getElementById('wpUpdateDone').style.display = 'none';
+        openModal('webproxyUpdateModal');
+    }
+
+    function closeWebproxyUpdateModal() {
+        closeModal('webproxyUpdateModal');
+        loadWebproxyVersions(false);
+    }
+
+    async function pollWebproxyUpdate() {
+        let job;
+        try {
+            job = await apiCall(`/api/servers/${SERVER_ID}/webproxy/update?since=${_wpUpdateNext}`);
+        } catch (err) {
+            wpUpdateLine('warning', `${_('error')}: ${err.message}`);
+            return;
+        }
+        (job.log || []).forEach(l => wpUpdateLine(l.msg.startsWith('Failed') ? 'error' : 'info', l.msg, l.t));
+        if (job.next !== undefined) _wpUpdateNext = job.next;
+        const fill = document.getElementById('wpUpdateFill');
+        if (job.state === 'running') {
+            fill.style.width = Math.min(90, 5 + _wpUpdateNext * 10) + '%';
+            return;
+        }
+        clearInterval(_wpUpdatePoll);
+        _wpUpdatePoll = null;
+        fill.style.width = '100%';
+        if (job.state === 'done') {
+            wpUpdateLine(job.ready ? 'success' : 'warning', job.ready ? _('webproxy_updated') : _('webproxy_updated_not_ready'));
+            showToast(job.ready ? _('webproxy_updated') : _('webproxy_updated_not_ready'), job.ready ? 'success' : 'info');
+            if (job.summary) renderWebproxyVersions(job.summary);
+        } else if (job.state === 'error') {
+            fill.style.background = 'linear-gradient(135deg, #ef4444, #dc2626)';
+            wpUpdateLine('error', `${_('webproxy_update_failed')}: ${job.error}`);
+            showToast(_('webproxy_update_failed'), 'error');
+        }
+        document.getElementById('wpUpdateDone').style.display = '';
+    }
+
+    function watchWebproxyUpdate() {
+        if (_wpUpdatePoll) return;
+        pollWebproxyUpdate();
+        _wpUpdatePoll = setInterval(pollWebproxyUpdate, 2000);
+    }
+
     async function updateWebproxy() {
         if (!confirm(_('webproxy_update_confirm'))) return;
-        const btn = document.getElementById('wp-update-btn');
-        if (btn) { btn.disabled = true; btn.textContent = _('webproxy_updating'); }
+        openWebproxyUpdateModal();
         try {
-            const res = await apiCall(`/api/servers/${SERVER_ID}/webproxy/update`, 'POST');
-            showToast(res.ready ? _('webproxy_updated') : _('webproxy_updated_not_ready'), res.ready ? 'success' : 'info');
-            if (res.summary) renderWebproxyVersions(res.summary);
+            await apiCall(`/api/servers/${SERVER_ID}/webproxy/update`, 'POST');
         } catch (err) {
-            showToast(`${_('error')}: ${err.message}`, 'error');
-            if (btn) { btn.disabled = false; btn.textContent = _('webproxy_update_btn'); }
+            // 409: already running (another tab) - just show its log
+            if (!String(err.message).includes('already running')) {
+                wpUpdateLine('error', `${_('error')}: ${err.message}`);
+                document.getElementById('wpUpdateDone').style.display = '';
+                return;
+            }
         }
+        watchWebproxyUpdate();
     }
+
+    // After a page reload: reopen the log of an update that is still running.
+    async function resumeWebproxyUpdate() {
+        try {
+            const job = await apiCall(`/api/servers/${SERVER_ID}/webproxy/update`);
+            if (job.state === 'running') { openWebproxyUpdateModal(); watchWebproxyUpdate(); }
+        } catch (err) { /* no WEB proxy here */ }
+    }
+    document.addEventListener('DOMContentLoaded', resumeWebproxyUpdate);
 
     // Toggle Docker container start/stop
     async function toggleContainer(proto, isRunning) {

@@ -379,9 +379,11 @@
     "webproxy_update_btn": "Mettre à jour",
     "webproxy_updating": "Mise à jour…",
     "webproxy_update_confirm": "Mettre à jour le WEB proxy sur ce serveur ? Le relais redémarre et tous les clients se reconnectent. La compilation peut prendre quelques minutes.",
+    "webproxy_update_title": "Mise à jour du WEB proxy",
+    "webproxy_update_failed": "Échec de la mise à jour",
     "webproxy_updated": "WEB proxy mis à jour",
     "webproxy_updated_not_ready": "WEB proxy mis à jour, mais le relais ne répond pas encore — vérifiez ses journaux",
     "webproxy_updates_title": "Mises à jour du WEB proxy",
     "webproxy_updates_interval": "Vérifier toutes les (heures)",
-    "webproxy_updates_interval_hint": "Le panneau compare les versions du relais (tproxy-server), de Telemt et de Caddy et signale les serveurs obsolètes. De 1 à 168 heures ; le nouvel intervalle s’applique après le cycle en cours."
+    "webproxy_updates_interval_hint": "Le panneau compare les versions du relais (tproxy-server), de Telemt et de Caddy et signale les serveurs obsolètes. De 1 à 168 heures ; le nouvel intervalle s’applique immédiatement. La première vérification a lieu quelques minutes après le démarrage du panneau."
 }

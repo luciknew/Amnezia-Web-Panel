@@ -406,5 +406,14 @@
     "conn_warning_text": "⚠️ Внимание: {date} в {time} открыто {count} соединений!",
     "clear_warnings": "Очистить предупреждения",
     "warnings_cleared": "Предупреждения очищены",
-    "host_tuning": "Сетевой тюнинг хоста"
+    "host_tuning": "Сетевой тюнинг хоста",
+    "webproxy_update_available": "есть обновление",
+    "webproxy_update_btn": "Обновить",
+    "webproxy_updating": "Обновляю…",
+    "webproxy_update_confirm": "Обновить WEB proxy на этом сервере? Relay перезапустится, все клиенты сервера переподключатся. Сборка может занять несколько минут.",
+    "webproxy_updated": "WEB proxy обновлён",
+    "webproxy_updated_not_ready": "WEB proxy обновлён, но relay ещё не ответил — проверьте логи контейнера",
+    "webproxy_updates_title": "Обновления WEB proxy",
+    "webproxy_updates_interval": "Проверять каждые, часов",
+    "webproxy_updates_interval_hint": "Панель сверяет версии relay (tproxy-server), Telemt и Caddy на серверах с WEB proxy и подсвечивает устаревшие. От 1 до 168 часов; новый интервал начнёт действовать после текущего цикла."
 }

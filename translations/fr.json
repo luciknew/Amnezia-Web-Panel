@@ -374,5 +374,14 @@
     "conn_warning_text": "⚠️ Attention : {count} connexions ouvertes le {date} à {time} !",
     "clear_warnings": "Effacer les avertissements",
     "warnings_cleared": "Avertissements effacés",
-    "host_tuning": "Réglage réseau de l'hôte"
+    "host_tuning": "Réglage réseau de l'hôte",
+    "webproxy_update_available": "mise à jour disponible",
+    "webproxy_update_btn": "Mettre à jour",
+    "webproxy_updating": "Mise à jour…",
+    "webproxy_update_confirm": "Mettre à jour le WEB proxy sur ce serveur ? Le relais redémarre et tous les clients se reconnectent. La compilation peut prendre quelques minutes.",
+    "webproxy_updated": "WEB proxy mis à jour",
+    "webproxy_updated_not_ready": "WEB proxy mis à jour, mais le relais ne répond pas encore — vérifiez ses journaux",
+    "webproxy_updates_title": "Mises à jour du WEB proxy",
+    "webproxy_updates_interval": "Vérifier toutes les (heures)",
+    "webproxy_updates_interval_hint": "Le panneau compare les versions du relais (tproxy-server), de Telemt et de Caddy et signale les serveurs obsolètes. De 1 à 168 heures ; le nouvel intervalle s’applique après le cycle en cours."
 }

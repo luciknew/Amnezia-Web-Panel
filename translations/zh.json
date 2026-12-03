@@ -374,5 +374,14 @@
     "conn_warning_text": "⚠️ 警告：{date} {time} 打开了 {count} 个连接！",
     "clear_warnings": "清除警告",
     "warnings_cleared": "警告已清除",
-    "host_tuning": "主机网络调优"
+    "host_tuning": "主机网络调优",
+    "webproxy_update_available": "有可用更新",
+    "webproxy_update_btn": "更新",
+    "webproxy_updating": "更新中…",
+    "webproxy_update_confirm": "在此服务器上更新 WEB 代理？中继将重启，所有客户端会重新连接。构建可能需要几分钟。",
+    "webproxy_updated": "WEB 代理已更新",
+    "webproxy_updated_not_ready": "WEB 代理已更新，但中继尚未就绪——请检查日志",
+    "webproxy_updates_title": "WEB 代理更新",
+    "webproxy_updates_interval": "检查间隔（小时）",
+    "webproxy_updates_interval_hint": "面板会比较 WEB 代理服务器上的 relay（tproxy-server）、Telemt 和 Caddy 版本并标出过时的服务器。1–168 小时；新间隔在当前周期结束后生效。"
 }

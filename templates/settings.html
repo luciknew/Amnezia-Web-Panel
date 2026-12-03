@@ -145,6 +145,20 @@
         </div>
 
         <!-- BLOCK 4: API Docs -->
+        <!-- BLOCK WEB proxy updates -->
+        <div class="card">
+            <h3 class="card-title" style="margin-bottom: var(--space-lg);">🌐 {{ _('webproxy_updates_title') }}</h3>
+            <div class="form-group">
+                <label class="form-label" for="wp_interval_hours">{{ _('webproxy_updates_interval') }}</label>
+                <div class="flex gap-sm">
+                    <input class="form-input" type="number" min="1" max="168" id="wp_interval_hours"
+                        value="{{ (settings.webproxy_updates or {}).interval_hours or 6 }}" style="max-width:120px;">
+                    <button class="btn btn-secondary btn-sm" type="button" onclick="saveWebproxyUpdateSettings()">{{ _('save') }}</button>
+                </div>
+                <div class="form-hint">{{ _('webproxy_updates_interval_hint') }}</div>
+            </div>
+        </div>
+
         <div class="card">
             <h3 class="card-title" style="margin-bottom: var(--space-lg);">{{ _('api_docs_title') }}</h3>
             <div style="display: flex; flex-direction: column; gap: var(--space-md);">
@@ -860,5 +874,16 @@
     }
 
     document.addEventListener('DOMContentLoaded', loadTokens);
+
+    async function saveWebproxyUpdateSettings() {
+        const hours = parseInt(document.getElementById('wp_interval_hours').value, 10) || 6;
+        try {
+            const res = await apiCall('/api/settings/webproxy_updates', 'POST', { interval_hours: hours });
+            document.getElementById('wp_interval_hours').value = res.interval_hours;
+            showToast(_('settings_saved'), 'success');
+        } catch (err) {
+            showToast(`${_('error')}: ${err.message}`, 'error');
+        }
+    }
 </script>
 {% endblock %}

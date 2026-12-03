@@ -229,6 +229,7 @@
         <div id="webproxy-info" class="hidden">
             <div class="protocol-info" id="webproxy-info-grid"></div>
         </div>
+        <div id="webproxy-versions" class="webproxy-versions hidden"></div>
         <div class="flex gap-sm" id="webproxy-actions">
             <button class="btn btn-primary btn-sm" onclick="openInstallModal('webproxy')" id="webproxy-install-btn"
                 style="flex:1">
@@ -1299,6 +1300,46 @@
                 ctrlEl.style.cssText = 'display:none!important;';
                 ctrlEl.innerHTML = '';
             }
+        }
+        if (proto === 'webproxy') {
+            if (info.container_exists || info.container_running) loadWebproxyVersions(false);
+            else document.getElementById('webproxy-versions').classList.add('hidden');
+        }
+    }
+
+    // ---- WEB proxy update: only an "Update" button when the server is behind ----
+    let _wpVersionsAutoRefreshed = false;
+
+    function renderWebproxyVersions(s) {
+        const el = document.getElementById('webproxy-versions');
+        if (!s.update) { el.innerHTML = ''; el.classList.add('hidden'); return; }
+        el.innerHTML = `<button class="btn btn-primary btn-sm" id="wp-update-btn" onclick="updateWebproxy()" style="width:100%">${_('webproxy_update_btn')}</button>`;
+        el.classList.remove('hidden');
+    }
+
+    async function loadWebproxyVersions(refresh) {
+        try {
+            const s = await apiCall(`/api/servers/${SERVER_ID}/webproxy/versions?refresh=${refresh ? 1 : 0}`);
+            renderWebproxyVersions(s);
+            // never checked yet: read the server once on first open
+            if (!refresh && !s.checked_at && !_wpVersionsAutoRefreshed) {
+                _wpVersionsAutoRefreshed = true;
+                loadWebproxyVersions(true);
+            }
+        } catch (err) { /* background check, stay quiet */ }
+    }
+
+    async function updateWebproxy() {
+        if (!confirm(_('webproxy_update_confirm'))) return;
+        const btn = document.getElementById('wp-update-btn');
+        if (btn) { btn.disabled = true; btn.textContent = _('webproxy_updating'); }
+        try {
+            const res = await apiCall(`/api/servers/${SERVER_ID}/webproxy/update`, 'POST');
+            showToast(res.ready ? _('webproxy_updated') : _('webproxy_updated_not_ready'), res.ready ? 'success' : 'info');
+            if (res.summary) renderWebproxyVersions(res.summary);
+        } catch (err) {
+            showToast(`${_('error')}: ${err.message}`, 'error');
+            if (btn) { btn.disabled = false; btn.textContent = _('webproxy_update_btn'); }
         }
     }
 

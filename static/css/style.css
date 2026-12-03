@@ -1949,3 +1949,6 @@ body,
     margin-top: 3px;
     font-variant-numeric: tabular-nums;
 }
+
+/* WEB proxy "Update" button on the protocol card */
+.webproxy-versions { margin: var(--space-sm) 0; }

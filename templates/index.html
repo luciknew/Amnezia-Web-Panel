@@ -15,6 +15,7 @@
     {% if servers %}
     <div class="server-grid" id="serverGrid">
         {% for server in servers %}
+        {% set server_index = loop.index0 %}
         <div class="card card-hover server-card" id="server-{{ loop.index0 }}" data-idx="{{ loop.index0 }}"
             data-name="{{ server.name }}" data-host="{{ server.host }}"
             data-client-host="{{ server.client_host or '' }}" data-port="{{ server.ssh_port }}"
@@ -66,10 +67,12 @@
                 {% if server.protocols %}
                 {% for proto_key, proto_val in server.protocols.items() %}
                 {% if proto_val.get('installed') %}
-                <span class="badge badge-success">
+                {% set wp_update = proto_key == 'webproxy' and webproxy_updates and webproxy_updates.get(server_index) %}
+                <span class="badge {{ 'badge-warn' if wp_update else 'badge-success' }}"
+                      {% if wp_update %}title="{{ _('webproxy_update_available') }}"{% endif %}>
                     <span class="badge-dot"></span>
                     {{ 'AWG' if proto_key == 'awg' else ('AWG-Legacy' if proto_key == 'awg_legacy' else ('Xray' if
-                    proto_key == 'xray' else proto_key | upper)) }}
+                    proto_key == 'xray' else proto_key | upper)) }}{% if wp_update %} ⬆{% endif %}
                 </span>
                 {% endif %}
                 {% endfor %}

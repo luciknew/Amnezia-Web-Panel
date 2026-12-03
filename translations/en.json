@@ -406,5 +406,14 @@
     "conn_warning_text": "⚠️ Warning: {count} connections opened at {time} on {date}!",
     "clear_warnings": "Clear warnings",
     "warnings_cleared": "Warnings cleared",
-    "host_tuning": "Host network tuning"
+    "host_tuning": "Host network tuning",
+    "webproxy_update_available": "update available",
+    "webproxy_update_btn": "Update",
+    "webproxy_updating": "Updating…",
+    "webproxy_update_confirm": "Update WEB proxy on this server? The relay restarts and every client of this server reconnects. The build can take a few minutes.",
+    "webproxy_updated": "WEB proxy updated",
+    "webproxy_updated_not_ready": "WEB proxy updated, but the relay has not reported ready yet — check its logs",
+    "webproxy_updates_title": "WEB proxy updates",
+    "webproxy_updates_interval": "Check every, hours",
+    "webproxy_updates_interval_hint": "The panel compares relay (tproxy-server), Telemt and Caddy versions on servers with WEB proxy and highlights outdated ones. 1 to 168 hours; a new interval applies after the current cycle."
 }

@@ -15,7 +15,7 @@ import asyncio
 import threading
 import time
 import functools
-from datetime import datetime
+from datetime import datetime, timezone
 import io
 from fastapi.responses import JSONResponse, RedirectResponse, HTMLResponse, StreamingResponse, FileResponse
 from starlette.background import BackgroundTask
@@ -38,6 +38,7 @@ from managers.awg_manager import AWGManager, normalize_special_junk
 from managers.xray_manager import XrayManager
 from managers.wireguard_manager import WireGuardManager
 from managers.backup_manager import BackupManager
+from managers import webproxy_updates
 from managers.email_manager import (
     SMTPSettings, EmailAttachment, send_email as smtp_send_email, render_qr_png,
 )
@@ -1432,9 +1433,97 @@ def _start_conn_monitor():
     logger.info(f"Connection-flood monitor started (every {CONN_MONITOR_INTERVAL}s)")
 
 
+# WEB proxy update watch: upstream (GitHub, registries) + what each server runs.
+WEBPROXY_CHECK_DEFAULT_HOURS = 6
+
+
+def _webproxy_check_hours(data=None):
+    cfg = ((data or load_data()).get('settings') or {}).get('webproxy_updates') or {}
+    try:
+        return min(168, max(1, int(cfg.get('interval_hours') or WEBPROXY_CHECK_DEFAULT_HOURS)))
+    except (TypeError, ValueError):
+        return WEBPROXY_CHECK_DEFAULT_HOURS
+
+
+def _has_webproxy(server):
+    return bool(((server.get('protocols') or {}).get('webproxy') or {}).get('installed'))
+
+
+def _refresh_webproxy_versions(server):
+    """Read versions over SSH and store them on the server record. Blocking."""
+    from managers.webproxy_manager import WebProxyManager
+    versions = WebProxyManager(get_ssh(server)).read_versions()
+    if versions is None:
+        # container gone: remember the check so the UI doesn't retry on every open
+        versions = {'checked_at': datetime.now(timezone.utc).isoformat()}
+
+    def mutate(srv):
+        wp = (srv.get('protocols') or {}).get('webproxy')
+        if wp is not None:
+            wp['versions'] = versions
+
+    update_server_record(server, mutate)
+    # warm the installed->pin commit list for the UI (network, cached)
+    if versions and versions.get('relay_ref'):
+        try:
+            webproxy_updates.compare_commits(versions['relay_ref'], webproxy_updates.pinned_ref())
+        except Exception as e:
+            logger.warning(f"webproxy compare {server.get('host')}: {e}")
+    return versions
+
+
+def webproxy_update_flags(servers):
+    """Index -> True for servers whose WEB proxy is behind. No network/SSH."""
+    upstream = webproxy_updates.cached_upstream()
+    flags = {}
+    for i, srv in enumerate(servers):
+        if _has_webproxy(srv):
+            versions = srv['protocols']['webproxy'].get('versions')
+            flags[i] = webproxy_updates.summarize(versions, upstream)['update']
+    return flags
+
+
+_webproxy_wake = threading.Event()  # set when the interval changes
+
+
+def _webproxy_update_loop():
+    time.sleep(90)  # let startup and the first page loads settle
+    last_run = 0.0
+    while True:
+        due = last_run + _webproxy_check_hours() * 3600
+        if time.time() < due:
+            _webproxy_wake.wait(due - time.time())
+            _webproxy_wake.clear()
+            continue
+        last_run = time.time()
+        try:
+            webproxy_updates.fetch_upstream(force=True)
+            for server in load_data().get('servers', []):
+                if not _has_webproxy(server):
+                    continue
+                try:
+                    _refresh_webproxy_versions(server)
+                except Exception as e:
+                    logger.warning(f"webproxy versions {server.get('host')}: {e}")
+        except Exception as e:
+            logger.warning(f"webproxy update loop: {e}")
+
+
+_webproxy_watch_started = False
+
+
+def _start_webproxy_update_watch():
+    global _webproxy_watch_started
+    if _webproxy_watch_started:
+        return
+    _webproxy_watch_started = True
+    threading.Thread(target=_webproxy_update_loop, daemon=True, name='webproxy-updates').start()
+
+
 @app.on_event("startup")
 async def startup():
     _start_conn_monitor()
+    _start_webproxy_update_watch()
     data = load_data()
     changed = False
     # Persist server uids that load_data derived for pre-uid installs
@@ -1873,7 +1962,8 @@ async def index(request: Request):
     if user['role'] == 'user':
         return RedirectResponse(url='/my', status_code=302)
     data = load_data()
-    return tpl(request, 'index.html', servers=data['servers'])
+    return tpl(request, 'index.html', servers=data['servers'],
+               webproxy_updates=webproxy_update_flags(data['servers']))
 
 
 @app.get('/server/{server_id}', response_class=HTMLResponse, tags=["System Templates"])
@@ -2326,6 +2416,84 @@ async def api_delete_server(request: Request, server_id: int):
         return {'status': 'success'}
     except Exception as e:
         return JSONResponse({'error': str(e)}, status_code=500)
+
+
+@app.get('/api/servers/{server_id}/webproxy/versions', tags=["Protocols"])
+def api_webproxy_versions(request: Request, server_id: int, refresh: bool = False):
+    """Installed vs. available WEB proxy versions; refresh=1 re-reads the server."""
+    if not _check_admin(request):
+        return JSONResponse({'error': 'Forbidden'}, status_code=403)
+    data = load_data()
+    if server_id >= len(data['servers']):
+        return JSONResponse({'error': 'Server not found'}, status_code=404)
+    server = data['servers'][server_id]
+    if not _has_webproxy(server):
+        return JSONResponse({'error': 'WEB proxy is not installed'}, status_code=404)
+    try:
+        # upstream has its own 1h cache: GitHub allows 60 anonymous requests/hour
+        upstream = webproxy_updates.fetch_upstream()
+        if refresh:
+            versions = _refresh_webproxy_versions(server)
+        else:
+            versions = server['protocols']['webproxy'].get('versions')
+            ref = (versions or {}).get('relay_ref')
+            if ref and webproxy_updates.cached_compare(ref, webproxy_updates.pinned_ref()) is None:
+                try:
+                    webproxy_updates.compare_commits(ref, webproxy_updates.pinned_ref())
+                except Exception as e:
+                    logger.warning(f"webproxy compare {server.get('host')}: {e}")
+        return webproxy_updates.summarize(versions, upstream)
+    except Exception as e:
+        logger.exception("WEB proxy version check failed")
+        return JSONResponse({'error': str(e)}, status_code=500)
+
+
+@app.post('/api/servers/{server_id}/webproxy/update', tags=["Protocols"])
+def api_webproxy_update(request: Request, server_id: int):
+    """Rebuild the relay at the panel's pin and pull fresh backend/Caddy images."""
+    if not _check_admin(request):
+        return JSONResponse({'error': 'Forbidden'}, status_code=403)
+    data = load_data()
+    if server_id >= len(data['servers']):
+        return JSONResponse({'error': 'Server not found'}, status_code=404)
+    server = data['servers'][server_id]
+    if not _has_webproxy(server):
+        return JSONResponse({'error': 'WEB proxy is not installed'}, status_code=404)
+    try:
+        from managers.webproxy_manager import WebProxyManager
+        result = WebProxyManager(get_ssh(server)).update_stack()
+        versions = result.get('versions')
+
+        def mutate(srv):
+            wp = (srv.get('protocols') or {}).get('webproxy')
+            if wp is not None:
+                wp['versions'] = versions
+
+        update_server_record(server, mutate)
+        result['summary'] = webproxy_updates.summarize(versions, webproxy_updates.cached_upstream())
+        return result
+    except ValueError as e:
+        return JSONResponse({'error': str(e)}, status_code=400)
+    except Exception as e:
+        logger.exception("WEB proxy update failed")
+        return JSONResponse({'error': str(e)}, status_code=500)
+
+
+class WebproxyUpdateSettings(BaseModel):
+    interval_hours: int = WEBPROXY_CHECK_DEFAULT_HOURS
+
+
+@app.post('/api/settings/webproxy_updates', tags=["Settings"])
+@_serialized
+def api_webproxy_update_settings(request: Request, req: WebproxyUpdateSettings):
+    if not _check_admin(request):
+        return JSONResponse({'error': 'Forbidden'}, status_code=403)
+    hours = min(168, max(1, int(req.interval_hours)))
+    data = load_data()
+    data.setdefault('settings', {})['webproxy_updates'] = {'interval_hours': hours}
+    save_data(data)
+    _webproxy_wake.set()
+    return {'status': 'success', 'interval_hours': hours}
 
 
 @app.post('/api/servers/{server_id}/ssh_cooldown', tags=["Servers"])

@@ -25,6 +25,7 @@ import os
 import re
 import secrets
 import socket
+import threading
 import uuid
 from datetime import datetime, timezone
 
@@ -44,6 +45,15 @@ CARRIER_MODES = ('https', 'https-lanes', 'websocket', 'websocket-lanes')
 # nonroot:nonroot (uid/gid 65532).
 RELAY_OWNER = '0:0'
 BACKEND_OWNER = '65532:65532'
+
+# One stack-changing operation (update / install / remove) per host at a time.
+_stack_locks = {}
+_stack_locks_guard = threading.Lock()
+
+
+def _stack_lock(host):
+    with _stack_locks_guard:
+        return _stack_locks.setdefault(host, threading.Lock())
 
 
 class WebProxyManager:
@@ -190,6 +200,122 @@ class WebProxyManager:
                 except ValueError:
                     continue
         return metrics
+
+    # ------------------------------------------------------------------
+    # versions / update (see webproxy_updates.py)
+    # ------------------------------------------------------------------
+
+    def _image_digests(self, container):
+        """RepoDigests of the image a container runs; [] if unknown."""
+        out, _, code = self.ssh.run_sudo_command(
+            f"docker inspect -f '{{{{.Image}}}}' {container} 2>/dev/null")
+        image_id = out.strip()
+        if code != 0 or not re.fullmatch(r'sha256:[0-9a-f]{64}', image_id):
+            return []
+        out, _, code = self.ssh.run_sudo_command(
+            f"docker image inspect -f '{{{{json .RepoDigests}}}}' {image_id} 2>/dev/null")
+        try:
+            digests = json.loads(out.strip()) if code == 0 else []
+        except json.JSONDecodeError:
+            return []
+        return [d for d in digests or [] if isinstance(d, str)]
+
+    def _running_relay_ref(self):
+        """TPROXY_REF of the image the relay container runs (label), or None
+        for images built before the label existed."""
+        out, _, code = self.ssh.run_sudo_command(
+            "docker inspect -f '{{index .Config.Labels \"org.amnezia.tproxy-ref\"}}' "
+            f"{self.CONTAINER_NAME} 2>/dev/null")
+        from .webproxy_updates import parse_ref
+        return parse_ref(f"ARG TPROXY_REF={out.strip()}") if code == 0 else None
+
+    def read_versions(self):
+        """What actually runs on this server. None if WEB proxy isn't installed."""
+        if not self.check_protocol_installed():
+            return None
+        from .webproxy_updates import parse_ref
+        # Older images carry no label; their Dockerfile on disk is the one they
+        # were built from, since update_stack restores it when a build fails.
+        relay_ref = self._running_relay_ref() or parse_ref(
+            self._read_remote(f"{self.REMOTE_DIR}/Dockerfile"))
+        return {
+            'relay_ref': relay_ref,
+            'backend_digests': self._image_digests(self.BACKEND_CONTAINER),
+            'caddy_digests': self._image_digests(self.CADDY_CONTAINER),
+            'checked_at': datetime.now(timezone.utc).isoformat(),
+        }
+
+    def _relay_ready(self, attempts=15, delay=2):
+        for _ in range(attempts):
+            _, _, code = self.ssh.run_sudo_command(
+                f"curl -fsS --max-time 3 {self.ADMIN_URL}/readyz >/dev/null 2>&1")
+            if code == 0:
+                return True
+            self.ssh.run_command(f"sleep {delay}")
+        return False
+
+    STACK_FILES = ('Dockerfile', 'docker-compose.yml', 'Caddyfile')
+
+    def update_stack(self):
+        """Bring the stack to what this panel ships: pinned relay + fresh images.
+
+        Only the stack files are replaced; config.json, .env, clients,
+        profiles, token.key and the cover site stay as they are. Restarts the
+        relay, so every client of this server reconnects. On any failure the
+        previous stack files are put back."""
+        lock = _stack_lock(self.ssh.host)
+        if not lock.acquire(blocking=False):
+            raise ValueError("WEB proxy update is already running on this server")
+        try:
+            return self._update_stack_locked()
+        finally:
+            lock.release()
+
+    def _update_stack_locked(self):
+        if not self.check_protocol_installed():
+            raise ValueError("WEB proxy is not installed on this server")
+        previous = {name: self._read_remote(f"{self.REMOTE_DIR}/{name}") for name in self.STACK_FILES}
+        log = ["Uploading stack files..."]
+        try:
+            for name in self.STACK_FILES:
+                with open(os.path.join(self.LOCAL_ASSETS, name), encoding='utf-8') as fh:
+                    self._upload_public_file(fh.read(), f"{self.REMOTE_DIR}/{name}")
+
+            log.append("Pulling backend and Caddy images...")
+            out, err, code = compose_exec(self.ssh, self.REMOTE_DIR, "pull webproxy-mtp webproxy-caddy", timeout=600)
+            if code != 0:
+                raise RuntimeError(f"docker compose pull failed: {(err or out)[-2000:]}")
+
+            log.append("Building relay...")
+            out, err, code = compose_exec(self.ssh, self.REMOTE_DIR, "build webproxy-relay", timeout=1200)
+            if code != 0:
+                raise RuntimeError(f"docker compose build failed: {(err or out)[-2000:]}")
+
+            # Same guard as install: a config the new relay rejects must not
+            # replace the running one.
+            log.append("Validating relay configuration...")
+            out, err, code = compose_exec(
+                self.ssh, self.REMOTE_DIR,
+                "run --rm --no-deps webproxy-relay -config /etc/tproxy/config.json -check", timeout=120)
+            if code != 0:
+                raise RuntimeError(f"Relay rejected the configuration: {(err or out)[-2000:]}")
+
+            log.append("Restarting containers...")
+            out, err, code = compose_up(self.ssh, self.REMOTE_DIR, timeout=1200, build=False)
+            if code != 0:
+                raise RuntimeError(f"docker compose up failed: {(err or out)[-2000:]}")
+        except Exception:
+            for name, content in previous.items():
+                if content:
+                    try:
+                        self._upload_public_file(content, f"{self.REMOTE_DIR}/{name}")
+                    except Exception as e:
+                        logger.warning("Restoring %s on %s failed: %s", name, self.ssh.host, e)
+            raise
+
+        ready = self._relay_ready()
+        log.append("Relay is ready" if ready else "Relay did not report ready yet; check its logs")
+        return {'status': 'success', 'ready': ready, 'log': log, 'versions': self.read_versions()}
 
     # ------------------------------------------------------------------
     # remote file helpers
@@ -504,8 +630,14 @@ chmod 600 {path}
             self.ssh.run_sudo_command(f"docker rm -f {name} 2>/dev/null")
 
     def remove_container(self, protocol_type=None):
-        self._compose_down()
-        self.ssh.run_sudo_command(f"rm -rf {self.REMOTE_DIR}")
+        lock = _stack_lock(self.ssh.host)
+        if not lock.acquire(blocking=False):
+            raise ValueError("WEB proxy update is running on this server; try again later")
+        try:
+            self._compose_down()
+            self.ssh.run_sudo_command(f"rm -rf {self.REMOTE_DIR}")
+        finally:
+            lock.release()
 
     # ------------------------------------------------------------------
     # raw config editing

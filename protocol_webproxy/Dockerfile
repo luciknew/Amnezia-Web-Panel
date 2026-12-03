@@ -3,9 +3,10 @@
 # Upstream ships no release artifacts, so we clone and build.
 
 ARG TPROXY_REPOSITORY=https://github.com/telegramdesktop/tproxy-server.git
-# Pinned: 2026-09-03 "Fix websocket-lanes ddos problem." (includes the
-# 2026-09-03 active-probing hardening: signed tokens, no reserved-path oracle).
-ARG TPROXY_REF=f7a6acc4d536a787d442fd7df3ba4ebfd728f406
+# Pinned: 2026-09-29 "Repair MTProxy permissions on existing installs too."
+# (adds the secret-scan CPU DoS fix and optional base_path; empty base_path
+# keeps the v1 capability, so existing links stay valid).
+ARG TPROXY_REF=c8adb8b7c6b7fc46c12ae3acb68be9070c26a8e8
 
 FROM golang:1.24-bookworm AS build
 ARG TPROXY_REPOSITORY
@@ -18,6 +19,9 @@ RUN set -eux; \
     CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/tproxy-server ./cmd/tproxy-server
 
 FROM debian:12-slim
+ARG TPROXY_REF
+# The panel reads the running relay's version from this label.
+LABEL org.amnezia.tproxy-ref="${TPROXY_REF}"
 RUN set -eux; \
     apt-get update; \
     apt-get install -y --no-install-recommends ca-certificates curl; \
